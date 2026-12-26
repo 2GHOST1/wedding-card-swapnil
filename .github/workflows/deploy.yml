@@ -1,1 +1,73 @@
-.github/workflows/deploy.yml
+name: Deploy wedding card
+
+on:
+  workflow_dispatch:
+    inputs:
+      song:
+        description: Choose the song
+        type: choice
+        default: royal-shehnai.mp3
+        options:
+          - royal-shehnai.mp3
+          - dhol-baraat.mp3
+          - romantic-bansuri.mp3
+          - my own file
+      own_file:
+        description: 'Only for "my own file": its name in the songs folder, for example our-song.mp3'
+        type: string
+        required: false
+      start_at:
+        description: Start the song at this second
+        type: string
+        default: '0'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: pages
+        uses: actions/configure-pages@v5
+      - name: Set the song and the preview link
+        env:
+          SONG: ${{ inputs.song }}
+          OWN: ${{ inputs.own_file }}
+          START: ${{ inputs.start_at }}
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re, shutil, sys
+          song = os.environ["OWN"].strip() if os.environ["SONG"] == "my own file" else os.environ["SONG"]
+          if not song or "/" in song or not pathlib.Path("songs", song).is_file():
+              have = ", ".join(sorted(p.name for p in pathlib.Path("songs").iterdir()))
+              sys.exit(f"Song not found: '{song}'. Files in the songs folder: {have}")
+          start = os.environ["START"].strip() or "0"
+          if not re.fullmatch(r"\d+(\.\d+)?", start):
+              sys.exit("The start must be a number of seconds, for example 42")
+          out = pathlib.Path("_site"); out.mkdir()
+          for name in ["index.html", "config.js", "save-the-date.ics", ".nojekyll"]:
+              shutil.copy(name, out / name)
+          shutil.copytree("assets", out / "assets")
+          (out / "songs").mkdir(); shutil.copy(pathlib.Path("songs", song), out / "songs" / song)
+          with open(out / "config.js", "a", encoding="utf-8") as f:
+              f.write(f"\nwindow.CARD.song = {json.dumps(song)};\nwindow.CARD.songStartsAt = {float(start)};\n")
+          page = (out / "index.html").read_text(encoding="utf-8")
+          (out / "index.html").write_text(page.replace("__SITE_URL__", os.environ["SITE_URL"].rstrip("/")), encoding="utf-8")
+          PY
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
